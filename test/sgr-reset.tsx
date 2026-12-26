@@ -41,6 +41,21 @@ for (const [name, reset] of [
 	});
 }
 
+test('text after a reset goes back to the style of its parent', (t: TestContext) => {
+	t.assert.strictEqual(
+		renderToString(<Text color="red">{`a ${green}b\u{1B}[m c`}</Text>),
+		`${red}a ${green}b${red} c${foregroundEnd}`,
+	);
+	t.assert.strictEqual(
+		renderToString(
+			<Box backgroundColor="blue" width={9}>
+				<Text>{`${green}+a\u{1B}[m ok`}</Text>
+			</Box>,
+		),
+		`\u{1B}[44m${green}+a${foregroundEnd} ok    \u{1B}[49m`,
+	);
+});
+
 test('grep output keeps the color of every match', (t: TestContext) => {
 	const match = '\u{1B}[01;31m\u{1B}[Kfoo\u{1B}[m\u{1B}[K';
 	const output = renderToString(<Text>{`${match} bar ${match} baz`}</Text>);
