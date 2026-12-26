@@ -3062,6 +3062,7 @@ for (const isConcurrent of [false, true]) {
 		t.assert.ok(output().includes('measured'));
 	});
 
+	// eslint-disable-next-line node-test/require-assertion -- Passes when the promise resolves.
 	test(`waitUntilRenderFlush resolves when the app unmounts during a transition - ${mode}`, async (t: TestContext) => {
 		const {updateText, flush, unmount} = await renderExample(t);
 
@@ -3073,7 +3074,7 @@ for (const isConcurrent of [false, true]) {
 			setImmediate(resolve);
 		});
 		unmount();
-		await t.assert.doesNotReject(flushed);
+		await flushed;
 	});
 
 	// React holds updates back until the callback is done, so there is no commit to wait for.
