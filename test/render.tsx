@@ -2927,14 +2927,14 @@ for (const isConcurrent of [false, true]) {
 	const renderExample = async (t: TestContext) => {
 		const stdout = createStdout(100);
 		const pending = Promise.withResolvers<string>();
-		let setText!: (text: string) => void;
+		let updateText!: (text: string) => void;
 		let updateHidden!: () => void;
 		let suspend!: () => void;
 
 		function Hidden() {
-			const [, setCount] = useState(0);
+			const [count, setCount] = useState(0);
 			updateHidden = () => {
-				setCount(count => count + 1);
+				setCount(count + 1);
 			};
 
 			return null;
@@ -2943,15 +2943,17 @@ for (const isConcurrent of [false, true]) {
 		function Row() {
 			// Slow enough that React splits a transition over several tasks.
 			const start = performance.now();
-			while (performance.now() - start < 3) {}
+			while (performance.now() - start < 3) {
+				// Block.
+			}
 
 			return null;
 		}
 
 		function Example() {
-			const [text, setTextState] = useState('first');
+			const [text, setText] = useState('first');
 			const [isSuspended, setIsSuspended] = useState(false);
-			setText = setTextState;
+			updateText = setText;
 			suspend = () => {
 				setIsSuspended(true);
 			};
@@ -2977,8 +2979,11 @@ for (const isConcurrent of [false, true]) {
 		});
 		await instance.waitUntilRenderFlush();
 
+		// Let React go idle, so the update below is not picked up by a task that is already running.
+		await delay(5);
+
 		return {
-			setText,
+			updateText,
 			updateHidden,
 			suspend,
 			flush: instance.waitUntilRenderFlush,
@@ -2987,34 +2992,34 @@ for (const isConcurrent of [false, true]) {
 	};
 
 	test(`waitUntilRenderFlush waits for a state update from outside React - ${mode}`, async (t: TestContext) => {
-		const {setText, flush, output} = await renderExample(t);
+		const {updateText, flush, output} = await renderExample(t);
 
-		setText('second');
+		updateText('second');
 		await flush();
 		t.assert.ok(output().includes('second'));
 
 		// Also inside the throttle window of the frame before it.
-		setText('third');
+		updateText('third');
 		await flush();
 		t.assert.ok(output().includes('third'));
 	});
 
 	test(`waitUntilRenderFlush waits for a transition - ${mode}`, async (t: TestContext) => {
-		const {setText, flush, output} = await renderExample(t);
+		const {updateText, flush, output} = await renderExample(t);
 
 		startTransition(() => {
-			setText('slow');
+			updateText('slow');
 		});
 		await flush();
 		t.assert.ok(output().includes('slow'));
 	});
 
 	test(`waitUntilRenderFlush resolves when a state update does not change the output - ${mode}`, async (t: TestContext) => {
-		const {setText, updateHidden, flush, output} = await renderExample(t);
+		const {updateText, updateHidden, flush, output} = await renderExample(t);
 
 		updateHidden();
 		await flush();
-		setText('first');
+		updateText('first');
 		await flush();
 		t.assert.strictEqual(output(), 'first\n');
 	});
@@ -3030,7 +3035,7 @@ for (const isConcurrent of [false, true]) {
 	});
 
 	test(`waitUntilRenderFlush resolves while updates keep coming - ${mode}`, async (t: TestContext) => {
-		const {setText, flush} = await renderExample(t);
+		const {updateText, flush} = await renderExample(t);
 		let count = 0;
 		let isDone = false;
 		const update = () => {
@@ -3038,7 +3043,7 @@ for (const isConcurrent of [false, true]) {
 				return;
 			}
 
-			setText(String(count++));
+			updateText(String(count++));
 			setImmediate(update);
 		};
 
@@ -3051,6 +3056,7 @@ for (const isConcurrent of [false, true]) {
 	});
 }
 
+// eslint-disable-next-line node-test/require-assertion
 test('waitUntilRenderFlush resolves after unmount', async () => {
 	const stdout = createStdout();
 	const {unmount, waitUntilExit, waitUntilRenderFlush} = render(
