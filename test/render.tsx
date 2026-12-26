@@ -3005,12 +3005,12 @@ for (const isConcurrent of [false, true]) {
 
 		updateText('second');
 		await flush();
-		t.assert.ok(output().includes('second'));
+		t.assert.strictEqual(output(), 'first\nsecond\n');
 
 		// Also inside the throttle window of the frame before it.
 		updateText('third');
 		await flush();
-		t.assert.ok(output().includes('third'));
+		t.assert.strictEqual(output(), 'first\nsecond\nthird\n');
 	});
 
 	test(`waitUntilRenderFlush waits for a transition - ${mode}`, async (t: TestContext) => {
@@ -3020,7 +3020,7 @@ for (const isConcurrent of [false, true]) {
 			updateText('slow');
 		});
 		await flush();
-		t.assert.ok(output().includes('slow'));
+		t.assert.strictEqual(output(), 'first\nslow\n');
 	});
 
 	test(`waitUntilRenderFlush resolves when a state update does not change the output - ${mode}`, async (t: TestContext) => {
@@ -3051,7 +3051,7 @@ for (const isConcurrent of [false, true]) {
 			updateText('slow');
 		});
 		await flush();
-		t.assert.ok(output().includes('slow'));
+		t.assert.strictEqual(output(), 'first\nslow\n');
 	});
 
 	test(`waitUntilRenderFlush waits for a state update from an effect of the update before it - ${mode}`, async (t: TestContext) => {
@@ -3075,6 +3075,20 @@ for (const isConcurrent of [false, true]) {
 		});
 		unmount();
 		await flushed;
+	});
+
+	test(`waitUntilRenderFlush resolves while a fake clock is installed - ${mode}`, async (t: TestContext) => {
+		const {updateText, flush, output} = await renderExample(t);
+		const clock = FakeTimers.install({
+			toFake: ['setTimeout', 'clearTimeout', 'setImmediate', 'Date'],
+		});
+		t.after(() => {
+			clock.uninstall();
+		});
+
+		updateText('second');
+		await flush();
+		t.assert.strictEqual(output(), 'first\nsecond\n');
 	});
 
 	// React holds updates back until the callback is done, so there is no commit to wait for.

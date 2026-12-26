@@ -39,10 +39,12 @@ const noop = () => {};
 
 // Captured at load, so a fake clock installed later does not hold back a paint.
 const scheduleMicrotask = queueMicrotask;
+// The same for `waitUntilRenderFlush()`. React's scheduler captures it at load too.
+const scheduleImmediate = setImmediate;
 
 const yieldImmediate = async () =>
 	new Promise<void>(resolve => {
-		setImmediate(resolve);
+		scheduleImmediate(resolve);
 	});
 
 // Windows consoles scroll the buffer when the bottom-right cell is written,
