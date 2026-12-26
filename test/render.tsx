@@ -15,6 +15,9 @@ import React, {
 	PureComponent,
 	useEffect,
 	useState,
+	Suspense,
+	startTransition,
+	use,
 } from 'react';
 import ansiEscapes from 'ansi-escapes';
 import stripAnsi from 'strip-ansi';
@@ -2918,7 +2921,136 @@ test('useApp waitUntilRenderFlush waits for state update queued in same effect t
 	t.assert.strictEqual(didWaitUntilRenderFlushResolveBeforeWorldWrite, false);
 });
 
-// eslint-disable-next-line node-test/require-assertion -- Passes when the promise resolves.
+for (const isConcurrent of [false, true]) {
+	const mode = isConcurrent ? 'concurrent' : 'legacy';
+
+	const renderExample = async (t: TestContext) => {
+		const stdout = createStdout(100);
+		const pending = Promise.withResolvers<string>();
+		let setText!: (text: string) => void;
+		let updateHidden!: () => void;
+		let suspend!: () => void;
+
+		function Hidden() {
+			const [, setCount] = useState(0);
+			updateHidden = () => {
+				setCount(count => count + 1);
+			};
+
+			return null;
+		}
+
+		function Row() {
+			// Slow enough that React splits a transition over several tasks.
+			const start = performance.now();
+			while (performance.now() - start < 3) {}
+
+			return null;
+		}
+
+		function Example() {
+			const [text, setTextState] = useState('first');
+			const [isSuspended, setIsSuspended] = useState(false);
+			setText = setTextState;
+			suspend = () => {
+				setIsSuspended(true);
+			};
+
+			return (
+				<>
+					<Text>{isSuspended ? use(pending.promise) : text}</Text>
+					<Hidden />
+					{text === 'slow' &&
+						Array.from({length: 6}, (_, index) => <Row key={index} />)}
+				</>
+			);
+		}
+
+		const instance = render(
+			<Suspense fallback={<Text>Loading</Text>}>
+				<Example />
+			</Suspense>,
+			{stdout, interactive: true, concurrent: isConcurrent},
+		);
+		t.after(() => {
+			instance.unmount();
+		});
+		await instance.waitUntilRenderFlush();
+
+		return {
+			setText,
+			updateHidden,
+			suspend,
+			flush: instance.waitUntilRenderFlush,
+			output: () => stripAnsi(stdout.getWrites().join('')),
+		};
+	};
+
+	test(`waitUntilRenderFlush waits for a state update from outside React - ${mode}`, async (t: TestContext) => {
+		const {setText, flush, output} = await renderExample(t);
+
+		setText('second');
+		await flush();
+		t.assert.ok(output().includes('second'));
+
+		// Also inside the throttle window of the frame before it.
+		setText('third');
+		await flush();
+		t.assert.ok(output().includes('third'));
+	});
+
+	test(`waitUntilRenderFlush waits for a transition - ${mode}`, async (t: TestContext) => {
+		const {setText, flush, output} = await renderExample(t);
+
+		startTransition(() => {
+			setText('slow');
+		});
+		await flush();
+		t.assert.ok(output().includes('slow'));
+	});
+
+	test(`waitUntilRenderFlush resolves when a state update does not change the output - ${mode}`, async (t: TestContext) => {
+		const {setText, updateHidden, flush, output} = await renderExample(t);
+
+		updateHidden();
+		await flush();
+		setText('first');
+		await flush();
+		t.assert.strictEqual(output(), 'first\n');
+	});
+
+	test(`waitUntilRenderFlush resolves when a transition suspends - ${mode}`, async (t: TestContext) => {
+		const {suspend, flush, output} = await renderExample(t);
+
+		startTransition(() => {
+			suspend();
+		});
+		await flush();
+		t.assert.strictEqual(output(), 'first\n');
+	});
+
+	test(`waitUntilRenderFlush resolves while updates keep coming - ${mode}`, async (t: TestContext) => {
+		const {setText, flush} = await renderExample(t);
+		let count = 0;
+		let isDone = false;
+		const update = () => {
+			if (isDone) {
+				return;
+			}
+
+			setText(String(count++));
+			setImmediate(update);
+		};
+
+		t.after(() => {
+			isDone = true;
+		});
+		update();
+		await flush();
+		t.assert.ok(count < 10);
+	});
+}
+
 test('waitUntilRenderFlush resolves after unmount', async () => {
 	const stdout = createStdout();
 	const {unmount, waitUntilExit, waitUntilRenderFlush} = render(

@@ -307,7 +307,6 @@ export default class Ink {
 	private kittyFlags: KittyFlagName[] | undefined;
 	private pendingKittyFlags: KittyFlagName[] | undefined;
 	private finishKittyDetection?: (isSupported: boolean) => void;
-	private nextRenderCommit?: PromiseWithResolvers<void>;
 	// Set while suspendTerminal() has handed the terminal to a child process.
 	private isSuspended = false;
 	// <Static> output collected at commit time and written with the next paint. While suspended, that paint is the redraw on resume.
@@ -320,11 +319,6 @@ export default class Ink {
 	// mode and bracketed paste state.
 	private pauseInput?: () => void;
 	private resumeInput?: () => void;
-
-	/**
-	Whether this instance is using concurrent rendering mode.
-	*/
-	readonly isConcurrent: boolean;
 
 	resized = () => {
 		const {columns: currentWidth, rows: currentHeight} = getWindowSize(
@@ -498,25 +492,10 @@ export default class Ink {
 	onRender: () => void = () => {
 		this.hasPendingThrottledRender = false;
 
-		if (this.isUnmounted) {
-			return;
-		}
-
 		// While suspended, the terminal belongs to a child process. Discard queued
 		// renders; resume() forces a full redraw once Ink reclaims the terminal.
-		// Resolve any awaited render commit so callers don't hang during suspension.
-		if (this.isSuspended) {
-			if (this.nextRenderCommit) {
-				this.nextRenderCommit.resolve();
-				this.nextRenderCommit = undefined;
-			}
-
+		if (this.isUnmounted || this.isSuspended) {
 			return;
-		}
-
-		if (this.nextRenderCommit) {
-			this.nextRenderCommit.resolve();
-			this.nextRenderCommit = undefined;
 		}
 
 		// After clear(), the recorded frame is no longer on screen, so forget it and draw the next frame even when unchanged. Keep it while unmounting, so clear() followed by unmount() leaves the terminal clean.
@@ -655,9 +634,6 @@ export default class Ink {
 		// Ignore last render after unmounting a tree to prevent empty output before exit
 		this.isUnmounted = false;
 		this.isUnmounting = false;
-
-		// Store concurrent mode setting
-		this.isConcurrent = options.concurrent ?? false;
 
 		// Store last output to only rerender when needed
 		this.lastOutput = '';
@@ -944,22 +920,24 @@ export default class Ink {
 		} catch {}
 	}
 
-	private hasPendingConcurrentWork(): boolean {
-		const concurrentContainer = this.container as {
-			pendingLanes?: number;
+	// Waits until React commits the update it has scheduled. The update may turn out to change nothing or suspend, and then React drops its task without a commit.
+	private async waitUntilScheduledCommit(): Promise<void> {
+		const container = this.container as {
+			current: unknown;
 			callbackNode?: unknown;
 		};
-		return (
-			(concurrentContainer.pendingLanes ?? 0) !== 0 &&
-			concurrentContainer.callbackNode !== undefined &&
-			concurrentContainer.callbackNode !== null
-		);
-	}
+		// React replaces this fiber on every commit, also when the output does not change.
+		const {current} = container;
 
-	private async awaitNextRender(): Promise<void> {
-		this.nextRenderCommit ??= Promise.withResolvers<void>();
-
-		return this.nextRenderCommit.promise;
+		while (
+			container.current === current &&
+			Boolean(container.callbackNode) &&
+			!this.isUnmounting
+		) {
+			// React works in macrotasks too, so this takes turns with it.
+			// eslint-disable-next-line no-await-in-loop
+			await yieldImmediate();
+		}
 	}
 
 	private renderInteractiveFrame(
@@ -1580,16 +1558,12 @@ export default class Ink {
 			return;
 		}
 
-		// In concurrent mode, React's scheduler may still be mid-render after
-		// the yield. Wait for the next render commit instead of polling.
-		if (this.isConcurrent && this.hasPendingConcurrentWork()) {
-			await Promise.race([this.awaitNextRender(), this.awaitExit()]);
+		// An update from outside React is not rendered yet at this point, and React may split a transition over several tasks.
+		await this.waitUntilScheduledCommit();
 
-			if (this.isUnmounted || this.isUnmounting) {
-				this.nextRenderCommit = undefined;
-				await this.awaitExit();
-				return;
-			}
+		if (this.isUnmounted || this.isUnmounting) {
+			await this.awaitExit();
+			return;
 		}
 
 		reconciler.flushSyncWork();
