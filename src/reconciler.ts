@@ -167,9 +167,6 @@ type HostContext = {
 };
 
 let currentUpdatePriority = NoEventPriority;
-// The root of the last commit, until its frame had a chance to be painted ahead of passive effects.
-let committedRoot: DOMElement | undefined;
-let isMutationPhaseDone = false;
 
 async function loadPackageJson() {
 	const fs = await import('node:fs');
@@ -303,9 +300,6 @@ const hostConfig: HostConfig = {
 				rootNode.onStaticChange();
 			}
 		}
-
-		committedRoot = rootNode;
-		isMutationPhaseDone = false;
 
 		// Since renders are throttled at the instance level and <Static> component children
 		// are rendered only once and then get deleted, we need an escape hatch to
@@ -487,26 +481,6 @@ const hostConfig: HostConfig = {
 	},
 	setCurrentUpdatePriority(newPriority: number) {
 		currentUpdatePriority = newPriority;
-
-		if (!committedRoot) {
-			return;
-		}
-
-		// The first call after `resetAfterCommit` ends the mutation phase. The layout effects are still to come, at discrete priority.
-		if (!isMutationPhaseDone) {
-			isMutationPhaseDone = true;
-			return;
-		}
-
-		// React has no host config method that runs right before the passive effects, but it lowers the priority to default there.
-		if (newPriority < DefaultEventPriority) {
-			return;
-		}
-
-		const rootNode = committedRoot;
-		if (rootNode.onBeforePassiveEffects?.() ?? true) {
-			committedRoot = undefined;
-		}
 	},
 	getCurrentUpdatePriority: () => currentUpdatePriority,
 	resolveUpdatePriority() {
