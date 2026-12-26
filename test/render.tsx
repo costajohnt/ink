@@ -40,6 +40,7 @@ import instances from '../src/instances.js';
 import {type DOMElement} from '../src/dom.js';
 import {createStdin, emitReadable} from './helpers/create-stdin.js';
 import createStdout from './helpers/create-stdout.js';
+import {act} from './helpers/act.js';
 import {reconstructTerminalLines} from './helpers/reconstruct-terminal.js';
 
 const textDecoder = new TextDecoder();
@@ -2954,6 +2955,13 @@ for (const isConcurrent of [false, true]) {
 			const [text, setText] = useState('first');
 			const [isSuspended, setIsSuspended] = useState(false);
 			updateText = setText;
+
+			useEffect(() => {
+				if (text === 'measure') {
+					setText('measured');
+				}
+			}, [text]);
+
 			suspend = () => {
 				setIsSuspended(true);
 			};
@@ -2987,6 +2995,7 @@ for (const isConcurrent of [false, true]) {
 			updateHidden,
 			suspend,
 			flush: instance.waitUntilRenderFlush,
+			unmount: instance.unmount,
 			output: () => stripAnsi(stdout.getWrites().join('')),
 		};
 	};
@@ -3032,6 +3041,51 @@ for (const isConcurrent of [false, true]) {
 		});
 		await flush();
 		t.assert.strictEqual(output(), 'first\n');
+	});
+
+	test(`waitUntilRenderFlush waits for a transition started together with an update - ${mode}`, async (t: TestContext) => {
+		const {updateText, updateHidden, flush, output} = await renderExample(t);
+
+		updateHidden();
+		startTransition(() => {
+			updateText('slow');
+		});
+		await flush();
+		t.assert.ok(output().includes('slow'));
+	});
+
+	test(`waitUntilRenderFlush waits for a state update from an effect of the update before it - ${mode}`, async (t: TestContext) => {
+		const {updateText, flush, output} = await renderExample(t);
+
+		updateText('measure');
+		await flush();
+		t.assert.ok(output().includes('measured'));
+	});
+
+	test(`waitUntilRenderFlush resolves when the app unmounts during a transition - ${mode}`, async (t: TestContext) => {
+		const {updateText, flush, unmount} = await renderExample(t);
+
+		startTransition(() => {
+			updateText('slow');
+		});
+		const flushed = flush();
+		await new Promise(resolve => {
+			setImmediate(resolve);
+		});
+		unmount();
+		await t.assert.doesNotReject(flushed);
+	});
+
+	// React holds updates back until the callback is done, so there is no commit to wait for.
+	test(`waitUntilRenderFlush resolves inside act() - ${mode}`, async (t: TestContext) => {
+		const {updateText, flush, output} = await renderExample(t);
+
+		await act(async () => {
+			updateText('second');
+			await flush();
+		});
+		await flush();
+		t.assert.ok(output().includes('second'));
 	});
 
 	test(`waitUntilRenderFlush resolves while updates keep coming - ${mode}`, async (t: TestContext) => {

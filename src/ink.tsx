@@ -9,6 +9,7 @@ import signalExit from 'signal-exit';
 import patchConsole from 'patch-console';
 import {LegacyRoot, ConcurrentRoot} from 'react-reconciler/constants.js';
 import {type FiberRoot} from 'react-reconciler';
+import * as scheduler from 'scheduler';
 import Yoga from 'yoga-layout';
 import wrapAnsi from 'wrap-ansi';
 import {getWindowSize} from './utils.js';
@@ -920,24 +921,19 @@ export default class Ink {
 		} catch {}
 	}
 
-	// Waits until React commits the update it has scheduled. The update may turn out to change nothing or suspend, and then React drops its task without a commit.
-	private async waitUntilScheduledCommit(): Promise<void> {
-		const container = this.container as {
-			current: unknown;
-			callbackNode?: unknown;
-		};
-		// React replaces this fiber on every commit, also when the output does not change.
-		const {current} = container;
+	private async waitUntilScheduledWorkIsDone(): Promise<void> {
+		// React queues the task for an update in a microtask, so let it do that first.
+		await yieldImmediate();
 
-		while (
-			container.current === current &&
-			Boolean(container.callbackNode) &&
-			!this.isUnmounting
-		) {
-			// React works in macrotasks too, so this takes turns with it.
-			// eslint-disable-next-line no-await-in-loop
-			await yieldImmediate();
-		}
+		// Tasks of the same priority run in order, so this one runs after the updates and transitions that React has queued. It runs too when they commit nothing.
+		await new Promise<void>(resolve => {
+			scheduler.unstable_scheduleCallback(
+				scheduler.unstable_NormalPriority,
+				() => {
+					resolve();
+				},
+			);
+		});
 	}
 
 	private renderInteractiveFrame(
@@ -1549,17 +1545,9 @@ export default class Ink {
 			return;
 		}
 
-		// Yield to the macrotask queue so that React's scheduler has a chance to
-		// fire passive effects and process any work they enqueued.
-		await yieldImmediate();
-
-		if (this.isUnmounted || this.isUnmounting) {
-			await this.awaitExit();
-			return;
-		}
-
-		// An update from outside React is not rendered yet at this point, and React may split a transition over several tasks.
-		await this.waitUntilScheduledCommit();
+		// The second round covers the passive effects of the first one and the updates they make.
+		await this.waitUntilScheduledWorkIsDone();
+		await this.waitUntilScheduledWorkIsDone();
 
 		if (this.isUnmounted || this.isUnmounting) {
 			await this.awaitExit();
