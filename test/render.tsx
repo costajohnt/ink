@@ -3056,7 +3056,7 @@ for (const isConcurrent of [false, true]) {
 	});
 }
 
-// eslint-disable-next-line node-test/require-assertion
+// eslint-disable-next-line node-test/require-assertion -- Passes when the promise resolves.
 test('waitUntilRenderFlush resolves after unmount', async () => {
 	const stdout = createStdout();
 	const {unmount, waitUntilExit, waitUntilRenderFlush} = render(
